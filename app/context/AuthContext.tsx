@@ -1,6 +1,8 @@
 import React, { createContext, useState, useContext, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import axios from 'axios';
 import api, { login as apiLogin, setUnauthorizedHandler } from '../services/api';
+import { getDeviceId } from '../services/deviceIdentity';
 import { esVista, puedePrevisualizar, rolDeVista, type Vista } from '../utils/vistas';
 
 interface User {
@@ -105,6 +107,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     async function logout() {
+        // Este teléfono deja de recibir los despachos de quien sale. Con el
+        // token en mano, sin esperar: cerrar sesión no depende de la señal.
+        const token = await AsyncStorage.getItem('@Auth:token');
+        if (token) {
+            getDeviceId().then(device_id => axios.post(
+                `${api.defaults.baseURL}/users/push_token/`,
+                { token: '', device_id },
+                { headers: { Authorization: `Bearer ${token}` }, timeout: 8000 },
+            )).catch(() => {});
+        }
         setUser(null);
         setVistaState(null);
         await AsyncStorage.removeItem('@Auth:token');

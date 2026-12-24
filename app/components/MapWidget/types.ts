@@ -89,6 +89,8 @@ export interface MapWidgetProps {
     showFires: boolean;
     onSelectMarker: (item: MapUser | FirePoint | any) => void;
     onMapPress: () => void;
+    /** Punto tocado en el mapa. Sólo en la web, para marcar una dirección. */
+    onMapPoint?: (punto: { latitude: number; longitude: number }) => void;
     onRegionChange?: (region: any) => void;
     provider?: any;
     selectedId?: number | string | null;

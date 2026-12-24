@@ -69,7 +69,12 @@ interface OtherUser {
   status_display?: string;
 }
 
-export default function MapScreen() {
+type Punto = { latitude: number; longitude: number };
+
+export default function MapScreen({ alMarcar, marcado }: {
+  alMarcar?: (punto: Punto) => void;
+  marcado?: Punto | null;
+} = {}) {
   const navigation = useNavigation<any>();
   const { user, role } = useAuth();
   const [location, setLocation] = useState<LocationData | null>(null);
@@ -105,8 +110,13 @@ export default function MapScreen() {
 
   // Las emergencias son nacionales: los clusters del mapa manejan la densidad.
   const visibleFires = useMemo(() => {
-    return fireData.slice(0, 250);
-  }, [fireData]);
+    const lista = fireData.slice(0, 250);
+    return marcado ? [...lista, { id: -1, ...marcado, brightness: 330, title: 'Nueva emergencia' }] : lista;
+  }, [fireData, marcado?.latitude, marcado?.longitude]);
+
+  useEffect(() => {
+    if (marcado) mapRef.current?.animateToRegion({ ...marcado, latitudeDelta: 0.012, longitudeDelta: 0.012 }, 400);
+  }, [marcado?.latitude, marcado?.longitude]);
 
   const showAllEmergencies = () => {
     if (!fireData.length || !mapRef.current) return;
@@ -365,6 +375,17 @@ export default function MapScreen() {
     }
   }, [location]);
 
+  // La central puede no dar permiso de ubicación: parte en sus cuarteles.
+  useEffect(() => {
+    const cuartel = fijos[0];
+    if (alMarcar && cuartel && !yaCentrado.current) {
+      yaCentrado.current = true;
+      mapRef.current?.animateToRegion({
+        latitude: cuartel.latitude, longitude: cuartel.longitude, latitudeDelta: 0.08, longitudeDelta: 0.08,
+      }, 600);
+    }
+  }, [fijos]);
+
   useEffect(() => {
     if (location && !currentRegion) {
       setCurrentRegion({
@@ -447,6 +468,7 @@ export default function MapScreen() {
           showFires
           onSelectMarker={setSelectedItem}
           onMapPress={() => setSelectedItem(null)}
+          onMapPoint={alMarcar}
           onRegionChange={setCurrentRegion}
         />
       </View>

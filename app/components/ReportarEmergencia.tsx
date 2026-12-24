@@ -4,7 +4,7 @@ import {
   ScrollView, ActivityIndicator, Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import * as Location from 'expo-location';
+import { ubicar } from '../utils/ubicar';
 import { colors, spacing, borderRadius } from '../theme/colors';
 import api, { asList } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -69,6 +69,7 @@ export default function ReportarEmergencia({
   const [companias, setCompanias] = useState<any[]>([]);
   const [carros, setCarros] = useState<any[]>([]);
   const [personas, setPersonas] = useState<any[]>([]);
+  const [operativos, setOperativos] = useState<Set<number>>(new Set());
   const [lugar, setLugar] = useState('');
   const [protagonista, setProtagonista] = useState<number | null>(null);
   const [apoyos, setApoyos] = useState<number[]>([]);
@@ -120,8 +121,10 @@ export default function ReportarEmergencia({
       api.get('/companies/'),
       api.get('/units/'),
       api.get('/users/'),
-    ]).then(([d, c, u, p]) => {
+      api.get('/units/dotacion/').catch(() => ({ data: [] })),
+    ]).then(([d, c, u, p, o]) => {
       if (!vivo) return;
+      setOperativos(new Set(asList(o.data).flatMap(x => (x.personas || []).map((y: any) => y.id))));
       setDepartamentos(asList(d.data));
       setCompanias(asList(c.data));
       setCarros(asList(u.data));
@@ -183,16 +186,16 @@ export default function ReportarEmergencia({
     const timer = setTimeout(async () => {
       try {
         const consulta = [direccion.trim(), comuna.trim(), region.trim(), 'Chile'].join(', ');
-        const puntos = await Location.geocodeAsync(consulta);
+        const hallado = await ubicar(consulta);
         if (!vivo) return;
-        if (!puntos[0]) {
+        if (!hallado) {
           setLat(0);
           setLng(0);
           setUbicacionEstado('error');
           return;
         }
-        setLat(puntos[0].latitude);
-        setLng(puntos[0].longitude);
+        setLat(hallado.latitude);
+        setLng(hallado.longitude);
         setUbicacionEstado('found');
       } catch {
         if (vivo) setUbicacionEstado('error');
@@ -253,7 +256,10 @@ export default function ReportarEmergencia({
     const yaVan = new Set<number>();
     elegidos.forEach(id => {
       const carro = carros.find(c => c.id === id);
-      const gente = genteDe(carro?.company).filter(p => !yaVan.has(p.id));
+      const todos = genteDe(carro?.company).filter(p => !yaVan.has(p.id));
+      // Parte con los operativos. Si no hay ninguno, con toda la compañía.
+      const listos = todos.filter(p => operativos.has(p.id));
+      const gente = listos.length ? listos : todos;
       const capitan = gente.find(p => p.role === 'COMPANY_CHIEF') || gente[0];
       va[id] = gente.map(p => p.id);
       jefes[id] = capitan?.id ?? null;
@@ -308,10 +314,10 @@ export default function ReportarEmergencia({
       }
       if (direccion.trim()) {
         const consulta = [direccion.trim(), comuna.trim(), region.trim(), 'Chile'].join(', ');
-        const puntos = await Location.geocodeAsync(consulta);
-        if (puntos[0]) {
-          latitude = puntos[0].latitude;
-          longitude = puntos[0].longitude;
+        const hallado = await ubicar(consulta);
+        if (hallado) {
+          latitude = hallado.latitude;
+          longitude = hallado.longitude;
         }
       }
       if (!latitude || !longitude) {

@@ -5,6 +5,7 @@ import { isDevice } from 'expo-device';
 import * as Notifications from 'expo-notifications';
 
 import api from './api';
+import { getDeviceId } from './deviceIdentity';
 
 const CANAL_DESPACHOS = 'despachos';
 
@@ -134,7 +135,7 @@ export async function registrarTokenPush(): Promise<string | null> {
  */
 export async function enviarTokenAlBackend(token: string): Promise<boolean> {
   try {
-    await api.post('/users/push_token/', { token });
+    await api.post('/users/push_token/', { token, device_id: await getDeviceId() });
     return true;
   } catch {
     return false;

@@ -296,10 +296,10 @@ export default function UnitScreen() {
   const cambiarEstadoCarro = async (nuevo: string) => {
     if (!carro) return;
     try {
-      await api.patch(`/units/${carro.id}/`, { status: nuevo });
+      await api.patch(`/units/${carro.id}/resources/`, { status: nuevo });
       setCarros(lista => lista.map(c => c.id === carro.id ? { ...c, status: nuevo } : c));
-    } catch {
-      Alert.alert('Error', 'No se pudo actualizar el estado del carro.');
+    } catch (error: any) {
+      Alert.alert('Error', error?.response?.data?.error || 'No se pudo actualizar el estado del carro.');
     }
   };
 
@@ -583,7 +583,7 @@ export default function UnitScreen() {
             <Text style={styles.sectionTitle}>Estado del carro</Text>
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {ESTADOS_CARRO.map(opcion => (
+            {ESTADOS_CARRO.filter(opcion => opcion.id !== 'DEPLOYED').map(opcion => (
               <TouchableOpacity
                 key={opcion.id}
                 style={[styles.unitChip, unit.status === opcion.id && styles.unitChipSelected]}

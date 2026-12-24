@@ -13,6 +13,8 @@ import * as Location from 'expo-location';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { fetchWeatherData, WeatherData } from '../services/weather';
 import { useAuth } from '../context/AuthContext';
+import { oirVivo } from '../services/vivo';
+import { ubicar } from '../utils/ubicar';
 import api, { asList } from '../services/api';
 import { isLocationSharingEnabled, setLocationSharingEnabled } from '../services/locationSharing';
 import { getDeviceId } from '../services/deviceIdentity';
@@ -65,11 +67,16 @@ interface OtherUser {
   comuna?: string;
   region?: string;
   unit_type?: string;
+  detalle?: string;
+  gente?: string;
   type_display?: string;
   status_display?: string;
 }
 
 type Punto = { latitude: number; longitude: number };
+
+// Un carro en el cuartel no tiene GPS propio: se dice, no se inventa una hora.
+const EN_CASA = ['AVAILABLE', 'STANDBY', 'MAINTENANCE'];
 
 export default function MapScreen({ alMarcar, marcado }: {
   alMarcar?: (punto: Punto) => void;
@@ -204,14 +211,13 @@ export default function MapScreen({ alMarcar, marcado }: {
 
   useEffect(() => {
     let vivo = true;
-    const cargarFijos = async () => {
+    const cargarFijos = async (ubicarFaltantes = true) => {
       try {
         const [cRes, uRes] = await Promise.all([api.get('/companies/'), api.get('/units/')]);
         if (!vivo) return;
         const comps = asList(cRes.data);
         const units = asList(uRes.data);
         const porId = new Map<number, any>(comps.map((c: any) => [c.id, c]));
-        const ahora = Date.now();
         const puntos: OtherUser[] = [];
         let companiasSin = 0;
         let carrosSin = 0;
@@ -249,10 +255,14 @@ export default function MapScreen({ alMarcar, marcado }: {
           const n = usados.get(u.company) || 0;
           usados.set(u.company, n + 1);
           const ang = n * 0.9;
+          const gps = !EN_CASA.includes(u.status) && u.posicion ? u.posicion : null;
+          const gente = u.a_bordo ? `${u.a_bordo}/${(u.crew_seats ?? 4) + 2} a bordo` : '';
           puntos.push({
             id: 2_000_000 + u.id,
-            latitude: lat0 + Math.cos(ang) * 0.00035,
-            longitude: lng0 + Math.sin(ang) * 0.00035,
+            latitude: gps ? gps.latitude : lat0 + Math.cos(ang) * 0.00035,
+            longitude: gps ? gps.longitude : lng0 + Math.sin(ang) * 0.00035,
+            gente,
+            detalle: gps ? undefined : EN_CASA.includes(u.status) ? 'en cuartel' : 'sin GPS',
             role: 'CARRO',
             user_first_name: nombreCarroConOrigen(u),
             nombre: nombreCarroConOrigen(u),
@@ -267,7 +277,7 @@ export default function MapScreen({ alMarcar, marcado }: {
             unit_type: u.unit_type,
             type_display: u.type_display,
             description: `${etiquetaCarro(u.unit_type, u.type_display)} de ${u.company_name || 'compañía no informada'}.`,
-            timestamp: ahora,
+            timestamp: gps ? Date.parse(gps.timestamp) : undefined,
           });
         });
         setFijos(puntos);
@@ -275,7 +285,7 @@ export default function MapScreen({ alMarcar, marcado }: {
         // Geocodificar y guardar es una tarea administrativa. Antes todos los
         // teléfonos repetían estas consultas cada minuto aunque el PATCH diera 403.
         const canPersistLocations = role === 'SUPER_ADMIN' || role === 'COMPANY_ADMIN';
-        const faltan = canPersistLocations ? comps.filter((c: any) => {
+        const faltan = canPersistLocations && ubicarFaltantes ? comps.filter((c: any) => {
           const lat = Number(c.latitude);
           const lng = Number(c.longitude);
           return !tienePunto(lat, lng) && (c.address || c.comuna);
@@ -284,10 +294,10 @@ export default function MapScreen({ alMarcar, marcado }: {
           if (!vivo) return;
           try {
             const consulta = [c.address, c.comuna, 'Chile'].filter(Boolean).join(', ');
-            const hallado = await Location.geocodeAsync(consulta);
-            if (!vivo || !hallado[0]) continue;
-            c.latitude = hallado[0].latitude;
-            c.longitude = hallado[0].longitude;
+            const hallado = await ubicar(consulta);
+            if (!vivo || !hallado) continue;
+            c.latitude = hallado.latitude;
+            c.longitude = hallado.longitude;
             puntos.push({
               id: 1_000_000 + c.id,
               latitude: c.latitude,
@@ -319,7 +329,17 @@ export default function MapScreen({ alMarcar, marcado }: {
     };
     cargarFijos();
     const timer = setInterval(cargarFijos, 60000);
-    return () => { vivo = false; clearInterval(timer); };
+    let espera: ReturnType<typeof setTimeout> | null = null;
+    const callar = oirVivo(m => {
+      if (m.tipo === 'posicion') {
+        setFijos(lista => lista.map(p => (p.id === 2_000_000 + m.unit ? {
+          ...p, latitude: m.latitude, longitude: m.longitude, timestamp: Date.parse(m.timestamp), detalle: undefined,
+        } : p)));
+      } else if (!espera) {
+        espera = setTimeout(() => { espera = null; cargarFijos(false); }, 500);
+      }
+    });
+    return () => { vivo = false; clearInterval(timer); if (espera) clearTimeout(espera); callar(); };
   }, [role]);
 
   useEffect(() => {
@@ -352,7 +372,8 @@ export default function MapScreen({ alMarcar, marcado }: {
     };
     cargarEmergencias();
     const interval = setInterval(cargarEmergencias, 20000);
-    return () => { vivo = false; clearInterval(interval); };
+    const callar = oirVivo(m => { if (m.tipo === 'cambio') cargarEmergencias(); });
+    return () => { vivo = false; clearInterval(interval); callar(); };
   }, []);
 
   useEffect(() => {

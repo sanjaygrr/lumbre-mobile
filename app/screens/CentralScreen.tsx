@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
+import * as Crypto from 'expo-crypto';
 
 import MapScreen from './MapScreen';
 import { useAuth } from '../context/AuthContext';
@@ -53,6 +54,8 @@ export default function CentralScreen() {
   const [salidas, setSalidas] = useState<{ asignacion: any; gente: any[] }[]>([]);
   const [sinSenal, setSinSenal] = useState(false);
   const [enviando, setEnviando] = useState(false);
+  // El mismo formulario reenviado lleva el mismo id: el servidor no lo duplica.
+  const envio = useRef({ firma: '', id: '' });
   const [aviso, setAviso] = useState<{ texto: string; malo: boolean } | null>(null);
 
   useEffect(() => {
@@ -162,7 +165,7 @@ export default function CentralScreen() {
           setAviso({ texto: 'No encontré la dirección. Haz clic en el mapa para marcar el punto.', malo: true });
           return;
         }
-        const { data } = await api.post('/incidents/create-and-dispatch/', {
+        const cuerpo = {
           incident: {
             title: `${clave.trim()} ${direccion.trim()}`,
             dispatch_code: clave.trim(),
@@ -178,7 +181,13 @@ export default function CentralScreen() {
             ...(role === 'SUPER_ADMIN' ? { fire_department: primero?.fire_department } : {}),
           },
           dispatches: elegidosLibres.map(unit => ({ unit })),
+        };
+        const firma = JSON.stringify(cuerpo);
+        if (envio.current.firma !== firma) envio.current = { firma, id: Crypto.randomUUID() };
+        const { data } = await api.post('/incidents/create-and-dispatch/', {
+          ...cuerpo, incident: { ...cuerpo.incident, client_id: envio.current.id },
         });
+        envio.current = { firma: '', id: '' };
         generales = data.assignments.filter((a: any) => a.aviso_general).length;
         limpiar();
         setActiva(data.incident.id);

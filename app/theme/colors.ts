@@ -104,6 +104,7 @@ export const marcador = {
                 icono: 'fire' as const },
   compania:   { forma: 'cuadrado' as const, tam: 30, sel: 38, relleno: '#C49A6C',
                 icono: 'office-building' as const },
+  mando: '#1F5FA8',
   anillo: colors.white,
   anilloAncho: 2,
   opacidadNoSeleccionado: 0.85,

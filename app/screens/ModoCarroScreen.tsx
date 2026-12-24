@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { StackScreenProps } from '@react-navigation/stack';
@@ -8,7 +8,9 @@ import { useAuth } from '../context/AuthContext';
 import api, { asList } from '../services/api';
 import type { RootStackParamList } from '../navigation/types';
 import { borderRadius, colors, spacing, touch, typography, unitStatus } from '../theme/colors';
+import { enviarOGuardar, oirPendientes, vaciar } from '../services/pendientes';
 import { mensajeDeError, useEnVivo } from '../utils/enVivo';
+import { useGpsCarro } from '../utils/gpsCarro';
 
 type Puesto = 'LEADER' | 'DRIVER' | 'CREW';
 type Miembro = {
@@ -25,6 +27,11 @@ const NORMAL: Record<string, string> = {
   DISPATCHED: 'EN_ROUTE', EN_ROUTE: 'ON_SCENE', ON_SCENE: 'RETURNING',
   RETURNING: 'RECONDITIONING', RECONDITIONING: 'RELEASED',
 };
+// Las mismas transiciones del servidor, para seguir avanzando sin señal.
+const SIGUIENTES: Record<string, string[]> = {
+  DISPATCHED: ['EN_ROUTE', 'RELEASED'], EN_ROUTE: ['ON_SCENE', 'RETURNING'], ON_SCENE: ['RETURNING'],
+  RETURNING: ['RECONDITIONING'], RECONDITIONING: ['RELEASED'], RELEASED: [],
+};
 const A_BORDO = ['ABOARD', 'ON_SCENE'];
 
 /** Pantalla de la tablet del carro: emergencia, asientos y el siguiente estado. */
@@ -40,9 +47,17 @@ export default function ModoCarroScreen({ route, navigation }: StackScreenProps<
   const [error, setError] = useState('');
   const [sinSenal, setSinSenal] = useState(false);
   const [porAnular, setPorAnular] = useState(false);
+  const [porEnviar, setPorEnviar] = useState(0);
+  const gps = useGpsCarro(salida?.unit);
+
+  useEffect(() => oirPendientes((cuantas, rechazo) => {
+    setPorEnviar(cuantas);
+    if (rechazo) setError(rechazo);
+  }), []);
 
   const leer = useCallback(async () => {
     try {
+      await vaciar();
       const [a, t] = await Promise.all([
         api.get(`/assignments/${assignmentId}/`),
         api.get(`/assignments/${assignmentId}/tripulacion/`),
@@ -76,13 +91,13 @@ export default function ModoCarroScreen({ route, navigation }: StackScreenProps<
     return gente.filter(m => m.usuario !== eligiendo.actual?.usuario).sort((a, b) => orden(a) - orden(b));
   }, [eligiendo, gente]);
 
-  const actuar = async (accion: () => Promise<any>) => {
+  const actuar = async (metodo: 'post' | 'patch', url: string, datos: any, mostrar: () => void) => {
     if (ocupado) return;
     setOcupado(true);
     setError('');
     try {
-      await accion();
-      await leer();
+      if (await enviarOGuardar(metodo, url, datos) === 'enviada') await leer();
+      else { mostrar(); setSinSenal(true); }
     } catch (e) {
       setError(mensajeDeError(e, 'No se guardó. Revisa la señal y toca de nuevo.'));
     } finally {
@@ -92,9 +107,15 @@ export default function ModoCarroScreen({ route, navigation }: StackScreenProps<
 
   const sentar = (usuario: number, puesto: Puesto | null) => {
     setEligiendo(null);
-    actuar(() => api.post(`/assignments/${assignmentId}/asiento/`, { usuario, puesto }));
+    actuar('post', `/assignments/${assignmentId}/asiento/`, { usuario, puesto }, () => setGente(lista => lista.map(m => {
+      if (m.usuario === usuario) return { ...m, rol: puesto || 'CREW', estado: puesto ? 'ABOARD' : 'ACCEPTED' };
+      return puesto && puesto !== 'CREW' && m.rol === puesto ? { ...m, rol: 'CREW' } : m;
+    })));
   };
-  const avanzar = (status: string) => actuar(() => api.patch(`/assignments/${assignmentId}/`, { status }));
+  const avanzar = (status: string) => actuar(
+    'patch', `/assignments/${assignmentId}/`, { status, ocurrio: new Date().toISOString() },
+    () => setSalida((s: any) => ({ ...s, status, siguientes: SIGUIENTES[status] || [] })),
+  );
 
   if (!salida) {
     return (
@@ -145,7 +166,13 @@ export default function ModoCarroScreen({ route, navigation }: StackScreenProps<
           <Text style={[styles.estado, { color: visual.text, backgroundColor: visual.bg }]}>{visual.label}</Text>
         </View>
       </View>
-      {sinSenal && <Text style={styles.sinSenal}>Sin conexión: lo que ves puede estar atrasado</Text>}
+      {(sinSenal || porEnviar > 0) && (
+        <Text style={styles.sinSenal}>
+          {porEnviar > 0
+            ? `Sin señal: ${porEnviar === 1 ? '1 acción guardada, sale sola' : `${porEnviar} acciones guardadas, salen solas`} al volver`
+            : 'Sin conexión: lo que ves puede estar atrasado'}
+        </Text>
+      )}
 
       <View style={[styles.cuerpo, ancho && { flexDirection: 'row' }]}>
         <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.asientos}>
@@ -159,6 +186,11 @@ export default function ModoCarroScreen({ route, navigation }: StackScreenProps<
           <Text style={styles.vienen}>
             {vienen.length ? `Vienen: ${vienen.map(m => m.nombre).join(', ')}` : 'Nadie más en camino al carro'}
           </Text>
+          <Pressable accessibilityRole="switch" aria-checked={gps.esTablet} onPress={gps.alternar} style={styles.tablet}>
+            <Ionicons name={gps.esTablet ? 'checkbox' : 'square-outline'} size={28} color={gps.esTablet ? colors.success : colors.textMuted} />
+            <Text style={[styles.vienen, { flex: 1 }]}>Este equipo va fijo en el carro: comparte su posición</Text>
+          </Pressable>
+          {!!gps.problema && <Text style={styles.aviso}>{gps.problema}</Text>}
         </ScrollView>
         <View style={[styles.acciones, ancho && { width: 340 }]}>
           {!!error && <Text style={styles.error}>{error}</Text>}
@@ -249,6 +281,7 @@ const styles = StyleSheet.create({
   nombre: { ...typography.h3, color: colors.text },
   aviso: { ...typography.caption, color: colors.warning, fontWeight: '700' },
   vienen: { ...typography.body, color: colors.textMuted },
+  tablet: { minHeight: touch, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   acciones: { gap: spacing.md },
   gigante: { minHeight: 120, alignItems: 'center', justifyContent: 'center', borderRadius: borderRadius.lg, backgroundColor: colors.primary, padding: spacing.md },
   giganteTexto: { fontSize: 34, lineHeight: 42, fontWeight: '800', color: colors.white, textAlign: 'center' },

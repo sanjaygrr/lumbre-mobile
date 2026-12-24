@@ -32,14 +32,17 @@ function escapeHtml(value: string): string {
         .replace(/"/g, '&quot;');
 }
 
-function shapeHtml(point: MapPoint, selected: boolean): string {
+function shapeHtml(point: MapPoint, selected: boolean, stale: boolean): string {
     const size = markerSize(point.kind, selected);
     const shape = marcador[point.kind].forma;
-    const fill = markerFill(point.kind, point.status);
+    const color = markerFill(point);
+    // Posición vieja: hueca, para que no se confunda con una actual.
+    const fill = stale ? colors.surface : color;
+    const borde = stale ? color : marcador.anillo;
     const radius = shape === 'circulo' ? size / 2 : shape === 'cuadrado' ? SQUARE_RADIUS : 0;
     const rotate = shape === 'diamante' ? 'transform:rotate(45deg);' : '';
     const body = `
-        <div style="box-sizing:border-box;width:${size}px;height:${size}px;background:${fill};border:${marcador.anilloAncho}px solid ${marcador.anillo};border-radius:${radius}px;"></div>
+        <div style="box-sizing:border-box;width:${size}px;height:${size}px;background:${fill};border:${marcador.anilloAncho}px ${stale ? 'dashed' : 'solid'} ${borde};border-radius:${radius}px;display:flex;align-items:center;justify-content:center;color:${colors.white};font:800 ${point.kind === 'carro' ? 17 : 12}px system-ui,sans-serif;">${escapeHtml(point.sigla)}</div>
     `;
     if (!selected) {
         return `<div style="${rotate}display:flex;align-items:center;justify-content:center;">${body}</div>`;
@@ -67,7 +70,7 @@ function pinHtml(point: MapPoint, selected: boolean, now: number, somethingSelec
     const html = `
         <div style="opacity:${opacity};display:flex;flex-direction:column;align-items:center;width:max-content;">
             ${staleBar}
-            ${shapeHtml(point, selected)}
+            ${shapeHtml(point, selected, caption.stale)}
             <div style="margin-top:${gap}px;max-width:128px;padding:${spacing.xs}px;background:${chipBg};color:${chipColor};font-size:11px;font-weight:700;text-align:center;white-space:pre-line;line-height:14px;">
                 ${escapeHtml(caption.text)}
             </div>

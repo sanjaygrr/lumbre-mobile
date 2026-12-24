@@ -37,13 +37,15 @@ function useTrackChanges(signature: string) {
 function MarkerShape({
     point,
     selected,
+    stale,
 }: {
     point: MapPoint;
     selected: boolean;
+    stale: boolean;
 }) {
     const size = markerSize(point.kind, selected);
     const shape = marcador[point.kind].forma;
-    const fill = markerFill(point.kind, point.status);
+    const color = markerFill(point);
     const outer = size + (selected ? spacing.xs * 2 : 0);
     const ring = selected
         ? {
@@ -61,14 +63,17 @@ function MarkerShape({
     const body = {
         width: size,
         height: size,
-        backgroundColor: fill,
+        // Posición vieja: hueca, para que no se confunda con una actual.
+        backgroundColor: stale ? colors.surface : color,
         borderWidth: marcador.anilloAncho,
-        borderColor: marcador.anillo,
+        borderColor: stale ? color : marcador.anillo,
         alignItems: 'center' as const,
         justifyContent: 'center' as const,
     };
     // Un circulo de color no dice nada: el icono dice si es persona, carro o fuego.
-    const glifo = (
+    const glifo = point.sigla ? (
+        <Text style={{ color: colors.white, fontWeight: '800', fontSize: point.kind === 'carro' ? 17 : 12 }}>{point.sigla}</Text>
+    ) : (
         <MaterialCommunityIcons
             name={marcador[point.kind].icono}
             size={Math.round(size * 0.56)}
@@ -134,7 +139,7 @@ function UnitMarker({
         >
             <View style={[styles.pin, { opacity }]} collapsable={false}>
                 {caption.stale && <View style={[styles.staleMark, { width: size, backgroundColor: colors.warning }]} />}
-                <MarkerShape point={point} selected={selected} />
+                <MarkerShape point={point} selected={selected} stale={caption.stale} />
                 <View style={[styles.caption, { marginTop: gap, backgroundColor: chipBg }]}>
                     <Text style={[styles.captionText, { color: chipColor }]} numberOfLines={3}>
                         {caption.text}

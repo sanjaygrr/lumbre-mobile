@@ -50,6 +50,10 @@ export interface MapUser {
     unit_type?: string;
     es_carro?: boolean;
     nombre?: string;
+    /** Reemplaza la antigüedad cuando no hay GPS, ej. "en cuartel". */
+    detalle?: string;
+    /** Ocupación del carro, ej. "4/6 a bordo". */
+    gente?: string;
 }
 
 export interface MapRegion {
@@ -67,6 +71,10 @@ export interface MapPoint {
     status?: UnitStatusKey;
     timestamp?: number;
     label: string;
+    /** Letra del tipo de carro, o iniciales de la persona. */
+    sigla: string;
+    /** Jefes y mandos van en otro color. */
+    mando: boolean;
     raw: MapUser | FirePoint | Record<string, unknown>;
 }
 
@@ -123,9 +131,23 @@ export function resolveStatus(item: Partial<MapUser> & Partial<FirePoint>): Unit
     return undefined;
 }
 
-export function markerFill(kind: MarkerKind, status: UnitStatusKey | undefined): string {
-    if (status) return unitStatus[status].text;
-    return marcador[kind].relleno;
+const LETRA: Record<string, string> = {
+    BOMBA: 'B', PORTAESCALAS: 'Q', RESCATE: 'R', ALJIBE: 'Z', HAZMAT: 'H',
+    ESCALA: 'M', FORESTAL: 'F', URBANO: 'U', APOYO: 'A',
+};
+
+function siglaDe(kind: MarkerKind, user: MapUser, label: string): string {
+    if (kind === 'carro') return LETRA[user.unit_type || ''] || '';
+    if (kind !== 'bombero') return '';
+    return label.replace('#', '').split(/\s+/).slice(0, 2).map((p) => p[0] || '').join('').toUpperCase();
+}
+
+const esMando = (kind: MarkerKind, user: MapUser) =>
+    kind === 'bombero' && ['COMPANY_CHIEF', 'COMPANY_ADMIN', 'SUPER_ADMIN'].includes(user.role || '');
+
+export function markerFill(point: MapPoint): string {
+    if (point.status) return unitStatus[point.status].text;
+    return point.mando ? marcador.mando : marcador[point.kind].relleno;
 }
 
 export function markerSize(kind: MarkerKind, selected: boolean): number {
@@ -188,6 +210,8 @@ export function buildMapPoints(input: {
             status: resolveStatus(input.selfUser),
             timestamp: readTimestamp(input.selfUser.timestamp) ?? input.now,
             label: userLabel(input.selfUser),
+            sigla: siglaDe(resolveKind(input.selfUser), input.selfUser, userLabel(input.selfUser)),
+            mando: esMando(resolveKind(input.selfUser), input.selfUser),
             raw: { ...input.selfUser, ...input.currentLocation, isSelf: true },
         });
     }
@@ -200,6 +224,8 @@ export function buildMapPoints(input: {
             status: resolveStatus(user),
             timestamp: readTimestamp(user.timestamp),
             label: userLabel(user),
+            sigla: siglaDe(resolveKind(user), user, userLabel(user)),
+            mando: esMando(resolveKind(user), user),
             raw: user,
         });
     });
@@ -213,6 +239,8 @@ export function buildMapPoints(input: {
                 status: resolveStatus(fire),
                 timestamp: readTimestamp(fire.timestamp),
                 label: fire.title || fire.address || 'Emergencia',
+                sigla: '',
+                mando: false,
                 raw: fire,
             });
         });
@@ -224,9 +252,10 @@ export function captionFor(point: MapPoint, now: number): { text: string; stale:
     if (point.kind === 'compania' || point.kind === 'emergencia') {
         return { text: point.label || '', stale: false };
     }
-    const age = positionAge(point.timestamp, now);
+    const { detalle, gente } = point.raw as MapUser;
+    const age = detalle ? { text: detalle, stale: false } : positionAge(point.timestamp, now);
     const statusLabel = point.status ? unitStatus[point.status].label : null;
-    const bits = [statusLabel, age.text, age.stale ? 'vieja' : null].filter(Boolean);
+    const bits = [statusLabel, gente, age.text, age.stale ? 'vieja' : null].filter(Boolean);
     const detail = bits.join(' · ');
     return {
         text: point.label ? `${point.label}\n${detail}` : detail,

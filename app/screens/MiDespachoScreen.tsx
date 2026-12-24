@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  AppState,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,6 +13,8 @@ import * as Location from 'expo-location';
 import { useNavigation } from '@react-navigation/native';
 
 import MiDisponibilidad from '../components/MiDisponibilidad';
+import { enviarOGuardar, vaciar } from '../services/pendientes';
+import { useEnVivo } from '../utils/enVivo';
 import EstadoVacio from '../components/EstadoVacio';
 import api from '../services/api';
 import { useNotificacionesDespacho } from '../services/notificaciones';
@@ -274,6 +275,8 @@ export default function MiDespachoScreen() {
       setDespacho(activo);
       setError(false);
 
+      // El GPS puede demorar: no frena la próxima lectura del despacho.
+      (async () => {
       if (
         activo &&
         typeof activo.latitud === 'number' &&
@@ -303,6 +306,7 @@ export default function MiDespachoScreen() {
       } else {
         setDistanciaKm(null);
       }
+      })();
     } catch {
       if (!montadoRef.current) return;
       if (!silencioso) setError(true);
@@ -316,22 +320,12 @@ export default function MiDespachoScreen() {
 
   useEffect(() => {
     montadoRef.current = true;
-    refrescar();
-
-    const intervalo = setInterval(() => {
-      refrescar();
-    }, REFRESH_MS);
-
-    const appState = AppState.addEventListener('change', estado => {
-      if (estado === 'active') refrescar();
-    });
-
-    return () => {
-      montadoRef.current = false;
-      clearInterval(intervalo);
-      appState.remove();
-    };
-  }, [refrescar]);
+    return () => { montadoRef.current = false; };
+  }, []);
+  useEnVivo(async () => {
+    await vaciar();
+    await refrescar();
+  }, REFRESH_MS);
 
   useNotificacionesDespacho({
     onRecibida: () => {
@@ -348,10 +342,14 @@ export default function MiDespachoScreen() {
       setAccionando(true);
       setErrorAccion(null);
       try {
-        await api.post(`/assignments/${despacho.asignacion}/responder/`, {
-          acepta,
-        });
-        await refrescar();
+        const como = await enviarOGuardar(
+          'post', `/assignments/${despacho.asignacion}/responder/`, { acepta });
+        if (como === 'enviada') {
+          await refrescar();
+        } else {
+          setDespacho({ ...despacho, mi_estado: acepta ? 'ACCEPTED' : 'DECLINED' });
+          setErrorAccion('Sin señal: tu respuesta quedó guardada y sale sola al volver.');
+        }
       } catch (err: unknown) {
         const mensaje =
           (err as { response?: { data?: { error?: string } } })?.response
@@ -370,8 +368,11 @@ export default function MiDespachoScreen() {
       setAccionando(true);
       setErrorAccion(null);
       try {
-        await api.patch(`/assignments/${despacho.asignacion}/`, { status });
-        await refrescar();
+        const como = await enviarOGuardar(
+          'patch', `/assignments/${despacho.asignacion}/`,
+          { status, ocurrio: new Date().toISOString() });
+        if (como === 'enviada') await refrescar();
+        else setErrorAccion('Sin señal: el cambio quedó guardado y sale solo al volver.');
       } catch (err: unknown) {
         const data = (err as { response?: { data?: { error?: string } } })
           ?.response?.data;

@@ -100,6 +100,7 @@ const MapWidget = forwardRef<MapWidgetHandle, MapWidgetProps>(({
     showFires,
     onSelectMarker,
     onMapPress,
+    onMapPoint,
     onRegionChange,
     selectedId,
 }, ref) => {
@@ -107,6 +108,8 @@ const MapWidget = forwardRef<MapWidgetHandle, MapWidgetProps>(({
     const mapRef = useRef<any>(null);
     const overlaysRef = useRef<any[]>([]);
     const armIgnore = useRef(false);
+    // Si piden mover el mapa antes de que cargue, se mueve apenas esté listo.
+    const pendingRegion = useRef<MapRegion | null>(null);
     const regionRef = useRef<MapRegion>({
         latitude: currentLocation.latitude,
         longitude: currentLocation.longitude,
@@ -121,6 +124,8 @@ const MapWidget = forwardRef<MapWidgetHandle, MapWidgetProps>(({
 
     const onMapPressRef = useRef(onMapPress);
     onMapPressRef.current = onMapPress;
+    const onMapPointRef = useRef(onMapPoint);
+    onMapPointRef.current = onMapPoint;
     const onSelectRef = useRef(onSelectMarker);
     onSelectRef.current = onSelectMarker;
     const onRegionChangeRef = useRef(onRegionChange);
@@ -160,11 +165,14 @@ const MapWidget = forwardRef<MapWidgetHandle, MapWidgetProps>(({
         onRegionChangeRef.current?.(next);
     }, []);
 
-    useImperativeHandle(ref, () => ({
+    const handle = useMemo<MapWidgetHandle>(() => ({
         animateToRegion: (region) => {
             const map = mapRef.current;
             const google = (window as any).google;
-            if (!map || !google) return;
+            if (!map || !google) {
+                pendingRegion.current = region;
+                return;
+            }
             const bounds = new google.maps.LatLngBounds(
                 {
                     lat: region.latitude - region.latitudeDelta / 2,
@@ -177,7 +185,8 @@ const MapWidget = forwardRef<MapWidgetHandle, MapWidgetProps>(({
             );
             map.fitBounds(bounds, 24);
         },
-    }));
+    }), []);
+    useImperativeHandle(ref, () => handle, [handle]);
 
     useEffect(() => {
         const node = hostRef.current as unknown as HTMLElement | null;
@@ -202,16 +211,20 @@ const MapWidget = forwardRef<MapWidgetHandle, MapWidgetProps>(({
                 gestureHandling: 'greedy',
             });
             map.addListener('idle', publishView);
-            map.addListener('click', () => {
+            map.addListener('click', (evento: any) => {
                 if (armIgnore.current) {
                     armIgnore.current = false;
                     return;
                 }
                 if (selectedId === undefined) setLocalSelected(null);
                 onMapPressRef.current();
+                if (evento?.latLng) {
+                    onMapPointRef.current?.({ latitude: evento.latLng.lat(), longitude: evento.latLng.lng() });
+                }
             });
             mapRef.current = map;
             setReady(true);
+            if (pendingRegion.current) handle.animateToRegion(pendingRegion.current);
         }).catch((reason: Error) => {
             if (cancelled) return;
             setError(reason.message === 'missing-key'

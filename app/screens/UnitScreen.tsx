@@ -15,6 +15,10 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing, borderRadius, shadows, typography } from '../theme/colors';
 import { useAuth } from '../context/AuthContext';
+import { useNavigation, useRoute } from '@react-navigation/native';
+import Conductores from '../components/Conductores';
+import MiDisponibilidad from '../components/MiDisponibilidad';
+import { useEnVivo } from '../utils/enVivo';
 import api, { asList } from '../services/api';
 import { etiquetaCarro, nombreCarroConOrigen, origenCarro } from '../utils/claves';
 
@@ -37,7 +41,9 @@ interface TeamMember {
 
 export default function UnitScreen() {
   const { user, role, vista } = useAuth();
-  const esJefeDeCarro = vista === 'CARRO';
+  const navigation = useNavigation<any>();
+  // La pestaña "Mi carro" del jefe, o la vista previa de la cuenta de administración.
+  const esJefeDeCarro = useRoute().name === 'MiCarro' || vista === 'CARRO';
   const [assignment, setAssignment] = useState<any>(null);
   const [carros, setCarros] = useState<any[]>([]);
   const [carroId, setCarroId] = useState<number | null>(null);
@@ -61,6 +67,14 @@ export default function UnitScreen() {
     fetchUserUnit();
   }, []);
 
+  // Que un despacho nuevo aparezca solo, sin tocar lo que se está escribiendo.
+  useEnVivo(async () => {
+    if (!esJefeDeCarro || !carroId) return;
+    const { data } = await api.get('/assignments/');
+    const activo = asList(data).find((a: any) => a.unit === carroId && a.is_active !== false && a.status !== 'RELEASED') || null;
+    if (activo?.id !== assignment?.id || activo?.status !== assignment?.status) fetchUserUnit();
+  }, 6000);
+
   const fetchUserUnit = async () => {
     try {
       setLoading(true);
@@ -81,6 +95,7 @@ export default function UnitScreen() {
           && String(u.fire_department_name || '').toLowerCase().includes('chiguayante'));
         const fijo = mios[0]
           || deMiCompania.find((u: any) => u.team_leader)
+          || deMiCompania[0]
           || deLaTercera.find((u: any) => u.name === 'BX-3')
           || deLaTercera[0]
           || null;
@@ -559,6 +574,16 @@ export default function UnitScreen() {
           </View>
         </View>
       )}
+      {assignment && (
+        <TouchableOpacity
+          accessibilityRole="button"
+          style={[styles.saveVehicleButton, { margin: spacing.md, marginBottom: 0 }]}
+          onPress={() => navigation.navigate('ModoCarro', { assignmentId: assignment.id })}
+        >
+          <Text style={styles.saveVehicleText}>Abrir pantalla del carro</Text>
+        </TouchableOpacity>
+      )}
+      {esJefeDeCarro && !assignment && <View style={{ padding: spacing.md }}><MiDisponibilidad /></View>}
       {/* Unit Header Card */}
       <View style={styles.headerCard}>
         <View style={styles.unitIconContainer}>
@@ -600,6 +625,10 @@ export default function UnitScreen() {
       )}
 
       {/* Incident Boarding Pass Style */}
+      {esJefeDeCarro && unit.id && unit.company && (
+        <Conductores carroId={unit.id} companiaId={unit.company} />
+      )}
+
       {assignment && <View style={styles.ticketContainer}>
         <View style={styles.ticketHeader}>
           <Ionicons name="alert-circle" size={24} color={colors.white} />
@@ -970,6 +999,8 @@ const styles = StyleSheet.create({
   },
   // Header Card
   headerCard: {
+    flexWrap: 'wrap',
+    rowGap: spacing.md,
     backgroundColor: colors.primary,
     margin: spacing.md,
     borderRadius: borderRadius.lg,
@@ -991,7 +1022,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   unitInfo: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 180,
     marginLeft: spacing.md,
   },
   unitName: {

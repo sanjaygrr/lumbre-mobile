@@ -4,7 +4,8 @@ import axios from 'axios';
 // sólo en desarrollo para que una prueba local no pueda dejar la app real
 // apuntando a un backend viejo o sin /api.
 const PROD_URL = 'https://backend-production-0413.up.railway.app/api';
-const ENV_URL = (typeof process !== 'undefined' && (process as any).env?.EXPO_PUBLIC_API_URL) || undefined;
+// Expo sólo incrusta la variable si se lee así, directa.
+const ENV_URL = process.env.EXPO_PUBLIC_API_URL || undefined;
 const DEFAULT_URL = (ENV_URL || PROD_URL).replace(/\/$/, '');
 
 import AsyncStorage from '@react-native-async-storage/async-storage';

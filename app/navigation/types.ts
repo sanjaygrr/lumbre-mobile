@@ -13,10 +13,12 @@ export type RootStackParamList = {
   Main: undefined;
   Despacho: { incidentId?: number; returnToLive?: boolean } | undefined;
   EmergenciaViva: { incidentId: number };
+  ModoCarro: { assignmentId: number };
   Ajustes: undefined;
 };
 
 export type MandoTabParamList = {
+  MiCarro: undefined;
   Mapa: undefined;
   Recursos: NavigatorScreenParams<RecursosStackParamList> | undefined;
   Gestion: NavigatorScreenParams<GestionStackParamList> | undefined;

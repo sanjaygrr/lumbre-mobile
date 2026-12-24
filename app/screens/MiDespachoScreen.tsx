@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   AppState,
-  Dimensions,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,6 +11,9 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 
+import { useNavigation } from '@react-navigation/native';
+
+import MiDisponibilidad from '../components/MiDisponibilidad';
 import EstadoVacio from '../components/EstadoVacio';
 import api from '../services/api';
 import { useNotificacionesDespacho } from '../services/notificaciones';
@@ -25,11 +27,7 @@ import {
   unitStatus,
 } from '../theme/colors';
 
-const REFRESH_MS = 15_000;
-const BOTONES_RESPUESTA_ALTO = Math.max(
-  touch * 3,
-  Math.round(Dimensions.get('window').height * 0.22),
-);
+const REFRESH_MS = 6_000;
 
 type EstadoAsignacion = keyof typeof unitStatus;
 
@@ -43,6 +41,8 @@ type MiDespacho = {
   incidente: number;
   latitud: number | null;
   longitud: number | null;
+  direccion?: string;
+  ubicacion_aproximada?: boolean;
   severidad: string;
   fase: string;
   estado: string;
@@ -211,6 +211,8 @@ function parsearDespacho(raw: Record<string, unknown>): MiDespacho | null {
     incidente: Number(raw.incidente ?? raw.incident) || 0,
     latitud,
     longitud,
+    direccion: typeof raw.direccion === 'string' ? raw.direccion : '',
+    ubicacion_aproximada: raw.ubicacion_aproximada === true,
     severidad: String(raw.severidad ?? raw.severity ?? ''),
     fase: String(raw.fase ?? ''),
     estado: String(raw.estado ?? raw.status ?? ''),
@@ -236,6 +238,7 @@ function parsearDespacho(raw: Record<string, unknown>): MiDespacho | null {
 }
 
 export default function MiDespachoScreen() {
+  const navigation = useNavigation<any>();
   const [despacho, setDespacho] = useState<MiDespacho | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState(false);
@@ -418,11 +421,9 @@ export default function MiDespachoScreen() {
 
   if (!despacho) {
     return (
-      <EstadoVacio
-        icono="shield-checkmark"
-        titulo="En servicio"
-        texto="Estás visible para la central. Cuando te despachen a una emergencia, verás aquí qué hacer."
-      />
+      <ScrollView style={styles.container} contentContainerStyle={{ padding: spacing.lg, flexGrow: 1, justifyContent: 'center' }}>
+        <MiDisponibilidad />
+      </ScrollView>
     );
   }
 
@@ -438,6 +439,7 @@ export default function MiDespachoScreen() {
     : [];
 
   return (
+    <View style={styles.container}>
     <ScrollView
       style={styles.container}
       contentContainerStyle={styles.content}
@@ -449,6 +451,9 @@ export default function MiDespachoScreen() {
         <Text style={styles.claveLlamado}>
           Clave {despacho.clave || 'sin definir'} · {despacho.carros_solicitados} {despacho.carros_solicitados === 1 ? 'carro solicitado' : 'carros solicitados'}
         </Text>
+        {despacho.direccion ? (
+          <Text style={styles.direccionLlamado}>{despacho.direccion}</Text>
+        ) : null}
         {despacho.descripcion_emergencia ? (
           <Text style={styles.descripcionLlamado}>{despacho.descripcion_emergencia}</Text>
         ) : null}
@@ -486,6 +491,70 @@ export default function MiDespachoScreen() {
         ) : null}
       </View>
 
+      {errorAccion ? (
+        <View style={styles.errorCaja} accessibilityRole="alert">
+          <Ionicons name="warning" size={spacing.lg} color={colors.warning} />
+          <Text style={styles.errorTexto}>{errorAccion}</Text>
+        </View>
+      ) : null}
+
+      {rechazo ? (
+        <View style={styles.infoCaja}>
+          <Text style={styles.infoTexto}>
+            Marcaste que no puedes asistir a este despacho.
+          </Text>
+        </View>
+      ) : null}
+
+      {confirmo ? (
+        <TouchableOpacity
+          style={styles.botonCiclo}
+          onPress={() => navigation.navigate('ModoCarro', { assignmentId: despacho.asignacion })}
+          accessibilityRole="button"
+        >
+          <Text style={styles.botonCicloTexto}>SUBIR AL CARRO Y VER PUESTOS</Text>
+        </TouchableOpacity>
+      ) : null}
+
+      {confirmo && despacho.soy_encargado ? (
+        <View style={styles.cicloCaja}>
+          <Text style={styles.cicloTitulo}>Avanzar ciclo del carro</Text>
+          {siguientes.length === 0 ? (
+            <Text style={styles.infoTexto}>
+              No hay transiciones disponibles ahora.
+            </Text>
+          ) : (
+            siguientes.map(codigo => (
+              <TouchableOpacity
+                key={codigo}
+                style={[
+                  styles.botonCiclo,
+                  accionando && styles.botonDeshabilitado,
+                ]}
+                onPress={() => avanzar(codigo)}
+                disabled={accionando}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel={etiquetaEstado(codigo)}
+              >
+                <Text style={styles.botonCicloTexto}>
+                  {etiquetaEstado(codigo)}
+                </Text>
+              </TouchableOpacity>
+            ))
+          )}
+        </View>
+      ) : null}
+
+      {confirmo && !despacho.soy_encargado ? (
+        <View style={styles.infoCaja}>
+          <Text style={styles.infoTexto}>
+            Confirmaste asistencia. El avance del ciclo lo controla quien va a
+            cargo del carro.
+          </Text>
+        </View>
+      ) : null}
+
       <View style={styles.tarjeta}>
         <View style={styles.detalleFila}>
           <View style={styles.detalleIcono}>
@@ -494,10 +563,15 @@ export default function MiDespachoScreen() {
           <View style={styles.detalleTexto}>
             <Text style={styles.detalleLabel}>Ubicación</Text>
             <Text style={styles.detalleValor}>
-              {despacho.latitud != null && despacho.longitud != null
+              {despacho.direccion || (despacho.latitud != null && despacho.longitud != null
                 ? `${despacho.latitud.toFixed(5)}, ${despacho.longitud.toFixed(5)}`
-                : 'Sin coordenadas'}
+                : 'Sin coordenadas')}
             </Text>
+            {despacho.ubicacion_aproximada ? (
+              <Text style={[styles.detalleLabel, { color: colors.warning }]}>
+                Punto del mapa aproximado: guíate por la dirección
+              </Text>
+            ) : null}
           </View>
         </View>
 
@@ -584,14 +658,7 @@ export default function MiDespachoScreen() {
           </>
         ) : null}
       </View>
-
-      {errorAccion ? (
-        <View style={styles.errorCaja} accessibilityRole="alert">
-          <Ionicons name="warning" size={spacing.lg} color={colors.warning} />
-          <Text style={styles.errorTexto}>{errorAccion}</Text>
-        </View>
-      ) : null}
-
+    </ScrollView>
       {pendienteRespuesta ? (
         <View style={styles.respuestaCaja}>
           <Text style={styles.respuestaTitulo}>¿Puedes ir?</Text>
@@ -637,54 +704,7 @@ export default function MiDespachoScreen() {
           </TouchableOpacity>
         </View>
       ) : null}
-
-      {rechazo ? (
-        <View style={styles.infoCaja}>
-          <Text style={styles.infoTexto}>
-            Marcaste que no puedes asistir a este despacho.
-          </Text>
-        </View>
-      ) : null}
-
-      {confirmo && despacho.soy_encargado ? (
-        <View style={styles.cicloCaja}>
-          <Text style={styles.cicloTitulo}>Avanzar ciclo del carro</Text>
-          {siguientes.length === 0 ? (
-            <Text style={styles.infoTexto}>
-              No hay transiciones disponibles ahora.
-            </Text>
-          ) : (
-            siguientes.map(codigo => (
-              <TouchableOpacity
-                key={codigo}
-                style={[
-                  styles.botonCiclo,
-                  accionando && styles.botonDeshabilitado,
-                ]}
-                onPress={() => avanzar(codigo)}
-                disabled={accionando}
-                activeOpacity={0.85}
-                accessibilityRole="button"
-                accessibilityLabel={etiquetaEstado(codigo)}
-              >
-                <Text style={styles.botonCicloTexto}>
-                  {etiquetaEstado(codigo)}
-                </Text>
-              </TouchableOpacity>
-            ))
-          )}
-        </View>
-      ) : null}
-
-      {confirmo && !despacho.soy_encargado ? (
-        <View style={styles.infoCaja}>
-          <Text style={styles.infoTexto}>
-            Confirmaste asistencia. El avance del ciclo lo controla quien va a
-            cargo del carro.
-          </Text>
-        </View>
-      ) : null}
-    </ScrollView>
+    </View>
   );
 }
 
@@ -733,6 +753,10 @@ const styles = StyleSheet.create({
   claveLlamado: {
     ...typography.label,
     color: colors.accent,
+  },
+  direccionLlamado: {
+    ...typography.h2,
+    color: colors.text,
   },
   descripcionLlamado: {
     ...typography.bodySmall,
@@ -900,8 +924,13 @@ const styles = StyleSheet.create({
     color: colors.text,
     flex: 1,
   },
+  // Fija abajo: es lo único urgente y no puede depender de bajar la pantalla.
   respuestaCaja: {
-    gap: spacing.md,
+    gap: spacing.sm,
+    padding: spacing.md,
+    backgroundColor: colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
   },
   respuestaTitulo: {
     ...typography.h2,
@@ -909,13 +938,14 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   botonVoy: {
-    minHeight: BOTONES_RESPUESTA_ALTO,
+    minHeight: touch * 2,
+    flexDirection: 'row',
     borderRadius: borderRadius.xl,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
-    padding: spacing.lg,
+    padding: spacing.sm,
     ...shadows.lg,
   },
   botonVoyTexto: {
@@ -926,7 +956,8 @@ const styles = StyleSheet.create({
     letterSpacing: 2,
   },
   botonNoPuedo: {
-    minHeight: BOTONES_RESPUESTA_ALTO,
+    minHeight: touch * 1.25,
+    flexDirection: 'row',
     borderRadius: borderRadius.xl,
     backgroundColor: colors.surfaceRaised,
     borderWidth: 3,
@@ -934,7 +965,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
-    padding: spacing.lg,
+    padding: spacing.sm,
     ...shadows.md,
   },
   botonNoPuedoTexto: {

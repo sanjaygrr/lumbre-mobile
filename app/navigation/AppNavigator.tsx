@@ -5,6 +5,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  useWindowDimensions,
   StyleSheet,
   Text,
   View,
@@ -23,6 +24,8 @@ import {
 
 import LoginScreen from '../screens/LoginScreen';
 import MapScreen from '../screens/MapScreen';
+import CentralScreen from '../screens/CentralScreen';
+import ModoCarroScreen from '../screens/ModoCarroScreen';
 import UnitScreen from '../screens/UnitScreen';
 import ManageUnitsScreen from '../screens/ManageUnitsScreen';
 import ManageCarsScreen from '../screens/ManageCarsScreen';
@@ -424,6 +427,8 @@ function getTabIcon(routeName: keyof MandoTabParamList, focused: boolean): IconN
   switch (routeName) {
     case 'Mapa':
       return focused ? 'map' : 'map-outline';
+    case 'MiCarro':
+      return focused ? 'bus' : 'bus-outline';
     case 'Recursos':
       return focused ? 'people' : 'people-outline';
     case 'Gestion':
@@ -431,8 +436,15 @@ function getTabIcon(routeName: keyof MandoTabParamList, focused: boolean): IconN
   }
 }
 
+/** En un computador la central ve sus tres columnas; en el teléfono, el mapa. */
+function MapaOCentral() {
+  const { role } = useAuth();
+  const ancho = useWindowDimensions().width;
+  return Platform.OS === 'web' && ancho >= 1100 && canAdministrate(role) ? <CentralScreen /> : <MapScreen />;
+}
+
 function MandoTabsNavigator() {
-  const { puedeCambiarVista } = useAuth();
+  const { role, puedeCambiarVista } = useAuth();
   return (
     <MandoTabs.Navigator
       screenOptions={({ route }) => ({
@@ -450,9 +462,12 @@ function MandoTabsNavigator() {
         ),
       })}
     >
+      {role === 'COMPANY_CHIEF' && (
+        <MandoTabs.Screen name="MiCarro" component={UnitScreen} options={{ title: 'Mi carro' }} />
+      )}
       <MandoTabs.Screen
         name="Mapa"
-        component={MapScreen}
+        component={MapaOCentral}
         options={{ title: 'Mapa' }}
       />
       <MandoTabs.Screen
@@ -493,7 +508,7 @@ function CarroNavigator() {
         component={UnitScreen}
         options={{ title: 'Mi carro' }}
       />
-      <CarroTabs.Screen name="Mapa" component={MapScreen} options={{ title: 'Mapa' }} />
+      <CarroTabs.Screen name="Mapa" component={MapaOCentral} options={{ title: 'Mapa' }} />
     </CarroTabs.Navigator>
   );
 }
@@ -566,7 +581,7 @@ function BomberoNavigator() {
         component={MiDespachoScreen}
         options={{ title: 'Mi despacho' }}
       />
-      <BomberoTabs.Screen name="Mapa" component={MapScreen} options={{ title: 'Mapa' }} />
+      <BomberoTabs.Screen name="Mapa" component={MapaOCentral} options={{ title: 'Mapa' }} />
       <BomberoTabs.Screen
         name="MiEstado"
         component={MiEstadoScreen}
@@ -644,6 +659,7 @@ function RootNavigator() {
       {user ? (
         <>
           <RootStack.Screen name="Main" component={RoleNavigator} />
+          <RootStack.Screen name="ModoCarro" component={ModoCarroScreen} />
           {isMandoRole(role) ? (
             <>
               <RootStack.Screen name="Despacho" component={DespachoScreen} />
